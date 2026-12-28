@@ -1,0 +1,108 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Instalar dependencias
+        run: npm install
+
+      - name: Generar proyecto Android
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Permiso, versión e ícono
+        run: |
+          pip install pillow
+          python3 <<'PY'
+          import os, re, glob
+          from PIL import Image, ImageDraw
+
+          # Vibración
+          m = 'android/app/src/main/AndroidManifest.xml'
+          s = open(m).read()
+          if 'android.permission.VIBRATE' not in s:
+              s = s.replace('</manifest>', '    <uses-permission android:name="android.permission.VIBRATE" />\n</manifest>')
+          open(m, 'w').write(s)
+
+          # Versión que sube sola en cada compilación
+          g = 'android/app/build.gradle'
+          run = os.environ.get('GITHUB_RUN_NUMBER', '1')
+          s = open(g).read()
+          s = re.sub(r'versionCode \d+', 'versionCode ' + run, s)
+          s = re.sub(r'versionName "[^"]*"', 'versionName "1.' + run + '"', s)
+          open(g, 'w').write(s)
+
+          # Ícono: cuatro cuadros de color con signo más
+          def art(size, scale, bg):
+              N = 1024
+              im = Image.new('RGBA', (N, N), bg)
+              d = ImageDraw.Draw(im)
+              k = N / 220 * scale
+              off = (N - 220 * k) / 2
+              P = lambda v: off + v * k
+              for x, y, c in [(40,40,'#8ab4ff'),(114,40,'#ffc45c'),(40,114,'#7fe0b0'),(114,114,'#f5a3d0')]:
+                  d.rounded_rectangle([P(x), P(y), P(x+66), P(y+66)], radius=18*k, fill=c)
+              for a, b in [((147,130),(147,164)), ((130,147),(164,147))]:
+                  w = 5 * k
+                  d.rounded_rectangle([P(a[0])-w, P(a[1])-w, P(b[0])+w, P(b[1])+w], radius=w, fill='#0b1220')
+              return im.resize((size, size), Image.LANCZOS)
+
+          res = 'android/app/src/main/res'
+          for dens, px in {'mdpi':48,'hdpi':72,'xhdpi':96,'xxhdpi':144,'xxxhdpi':192}.items():
+              d = f'{res}/mipmap-{dens}'
+              os.makedirs(d, exist_ok=True)
+              legacy = art(px, 1.0, '#141d30')
+              legacy.save(f'{d}/ic_launcher.png')
+              legacy.save(f'{d}/ic_launcher_round.png')
+              art(px * 108 // 48, 0.8, (0,0,0,0)).save(f'{d}/ic_launcher_foreground.png')
+
+          xml = ('<?xml version="1.0" encoding="utf-8"?>\n'
+                 '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                 '    <background android:drawable="@color/ic_launcher_background"/>\n'
+                 '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+                 '</adaptive-icon>\n')
+          os.makedirs(f'{res}/mipmap-anydpi-v26', exist_ok=True)
+          for n in ['ic_launcher', 'ic_launcher_round']:
+              open(f'{res}/mipmap-anydpi-v26/{n}.xml', 'w').write(xml)
+
+          for f in glob.glob(f'{res}/values*/*.xml'):
+              s = open(f).read()
+              if 'ic_launcher_background' in s:
+                  s = re.sub(r'(<color name="ic_launcher_background">)[^<]*', r'\g<1>#141D30', s)
+                  open(f, 'w').write(s)
+          PY
+
+      - name: Usar la firma fija
+        run: |
+          mkdir -p ~/.android
+          base64 -d firma.txt > ~/.android/debug.keystore
+
+      - name: Compilar
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../SCuentalo.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SCuentalo
+          path: SCuentalo.apk
