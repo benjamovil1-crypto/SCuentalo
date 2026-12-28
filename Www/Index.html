@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>SCuéntalo</title>
+<style>
+:root{--bg:#0b1220;--card:#141d30;--line:#3a4a6b;--txt:#f1f5fb;--muted:#a9b7ce;--blue:#8ab4ff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:system-ui,sans-serif;user-select:none}
+.view{display:none;flex-direction:column;gap:12px;height:100%;max-width:640px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}
+.view.on{display:flex}
+h1{margin:0;font-size:24px}h2{margin:8px 0 0;font-size:16px;color:var(--muted)}
+.muted{font-size:14px;color:var(--muted)}
+.row{display:flex;gap:10px;align-items:center}.row>.grow{flex:1;min-width:0}
+.scroll{flex:1;overflow:auto;display:flex;flex-direction:column;gap:12px}
+button{font:inherit;cursor:pointer;min-height:44px;padding:0 16px;border-radius:24px;border:1px solid var(--line);background:transparent;color:var(--txt)}
+button:active{transform:scale(.96)}button:disabled{opacity:.35}
+.primary{background:var(--blue);border-color:var(--blue);color:#0b1220;font-weight:700}
+.big{flex:1;min-height:52px}
+.counter{display:flex;align-items:center;gap:12px;padding:14px;border-radius:20px;flex-shrink:0}
+.counter .minus{width:56px;height:56px;padding:0;border-radius:28px;border:2px solid currentColor;color:inherit;font-size:30px;flex-shrink:0}
+.counter .plus{width:84px;height:84px;padding:0;border-radius:24px;border:0;background:#0b1220;color:#fff;font-size:42px;flex-shrink:0}
+.counter .info{flex:1;min-width:0;text-align:center}
+.name{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.num{font-size:52px;font-weight:800;line-height:1.1}
+input[type=text]{width:100%;height:52px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--txt);padding:0 14px;font:inherit;font-size:17px;user-select:text}
+.colors{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.sw{height:60px;border-radius:18px;border:4px solid transparent;font-size:24px;font-weight:800;color:#0b1220;padding:0}
+.sw.sel{border-color:#fff}
+.custom{display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--muted)}
+.custom input{width:72px;height:44px;border:0;background:transparent;padding:0}
+.box{padding:16px;border-radius:20px;background:var(--card);display:flex;flex-direction:column;gap:12px;flex-shrink:0}
+.chips{display:flex;gap:8px;flex-wrap:wrap;font-size:13px}.chip{padding:4px 10px;border-radius:12px}
+.modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);align-items:center;justify-content:center;padding:24px}
+.modal.on{display:flex}.modal .box{width:100%;max-width:360px}
+</style>
+</head>
+<body>
+
+<section class="view on" id="v-main">
+  <div class="row">
+    <div class="grow"><h1>SCuéntalo</h1><div class="muted">Total: <span id="total">0</span></div></div>
+    <button id="undo">Deshacer</button>
+    <button id="reset">En cero</button>
+  </div>
+  <div class="scroll" id="list"></div>
+  <button id="save">Guardar resultado o grupo</button>
+  <div class="row">
+    <button class="big" id="goSaved">Guardadas</button>
+    <button class="big primary" id="goNew">+ Nueva cuenta</button>
+  </div>
+</section>
+
+<section class="view" id="v-edit">
+  <h1 id="editTitle">Nueva cuenta</h1>
+  <div class="scroll">
+    <label class="muted" for="name">Nombre</label>
+    <input type="text" id="name" maxlength="30" placeholder="Ej. Sillas">
+    <div class="muted">Color</div>
+    <div class="colors" id="colors"></div>
+    <label class="custom">Otro color <input type="color" id="custom" value="#8ab4ff"></label>
+    <div class="counter" id="preview"><div class="info"><div class="name" id="pName">Vista previa</div><div class="num" id="pNum">0</div></div></div>
+  </div>
+  <button class="primary" id="accept">Agregar</button>
+  <button id="remove">Eliminar cuenta</button>
+  <button id="cancel">Cancelar</button>
+</section>
+
+<section class="view" id="v-saved">
+  <h1>Guardadas</h1>
+  <div class="scroll" id="saved"></div>
+  <button id="back">Volver</button>
+</section>
+
+<div class="modal" id="modal">
+  <div class="box">
+    <div id="mText"></div>
+    <input type="text" id="mInput" maxlength="40">
+    <div class="row" id="mButtons" style="flex-wrap:wrap;justify-content:flex-end"></div>
+  </div>
+</div>
+
+<script>
+const KEY='scuentalo_db';
+const COLORS=['#8ab4ff','#ffc45c','#7fe0b0','#f5a3d0','#ff9b85','#c4b0ff','#79dcec','#f3e56b'];
+const $=id=>document.getElementById(id);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+
+let db={cuentas:[{id:uid(),nombre:'Cuenta 1',color:COLORS[0],n:0}],grupos:[],historial:[]};
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.cuentas)db=s}catch(e){}
+function guardarDB(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){ask('No se pudo guardar en el teléfono.')}}
+
+let pasos=[];              // para deshacer
+let editId=null,color=COLORS[0];
+const recordar=()=>{pasos.push(JSON.stringify(db.cuentas));if(pasos.length>100)pasos.shift()};
+const vibrar=ms=>{if(navigator.vibrate)navigator.vibrate(ms)};
+
+function textOn(hex){
+  const l=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4));
+  return .2126*l[0]+.7152*l[1]+.0722*l[2]>.179?'#0b1220':'#ffffff';
+}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+function btn(text,cls,fn){const b=el('button',cls,text);b.onclick=fn;return b}
+function paint(e,c){e.style.background=c;e.style.color=textOn(c)}
+
+function show(v){document.querySelectorAll('.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v))}
+
+function ask(text,buttons,value){
+  $('mText').textContent=text;
+  const input=$('mInput');input.style.display=value===undefined?'none':'block';input.value=value||'';
+  const box=$('mButtons');box.textContent='';
+  (buttons||[['Entendido']]).forEach(([label,fn,primary])=>box.append(btn(label,primary?'primary':'',()=>{$('modal').classList.remove('on');if(fn)fn(input.value.trim())})));
+  $('modal').classList.add('on');
+}
+
+function render(){
+  const list=$('list');list.textContent='';
+  if(!db.cuentas.length)list.append(el('div','muted','No hay cuentas. Toca "+ Nueva cuenta".'));
+  db.cuentas.forEach(c=>{
+    const card=el('div','counter');paint(card,c.color);
+    const info=el('div','info');info.append(el('div','name',c.nombre+' ✎'),el('div','num',c.n));
+    info.onclick=()=>openEdit(c);
+    const minus=btn('−','minus',()=>bump(c,-1));minus.setAttribute('aria-label','Restar uno a '+c.nombre);
+    const plus=btn('+','plus',()=>bump(c,1));plus.setAttribute('aria-label','Sumar uno a '+c.nombre);
+    card.append(minus,info,plus);list.append(card);
+  });
+  $('total').textContent=db.cuentas.reduce((a,c)=>a+c.n,0);
+  $('undo').disabled=!pasos.length;
+}
+function bump(c,d){
+  if(c.n+d<0)return;
+  recordar();c.n+=d;vibrar(d>0?30:60);guardarDB();render();
+}
+
+$('undo').onclick=()=>{if(!pasos.length)return;db.cuentas=JSON.parse(pasos.pop());guardarDB();render()};
+$('reset').onclick=()=>ask('¿Poner todas las cuentas en cero?',[['Cancelar'],['Sí, en cero',()=>{recordar();db.cuentas.forEach(c=>c.n=0);guardarDB();render()},true]]);
+
+/* ---------- nueva / editar ---------- */
+function setColor(c){
+  color=c;$('custom').value=c;paint($('preview'),c);
+  document.querySelectorAll('.sw').forEach(s=>{const on=s.dataset.c===c;s.classList.toggle('sel',on);s.textContent=on?'✓':''});
+}
+COLORS.forEach((c,i)=>{const b=btn('','sw',()=>setColor(c));b.dataset.c=c;b.style.background=c;b.setAttribute('aria-label','Color '+(i+1));$('colors').append(b)});
+$('custom').oninput=e=>setColor(e.target.value);
+$('name').oninput=e=>$('pName').textContent=e.target.value||'Vista previa';
+function openEdit(c){
+  editId=c?c.id:null;
+  $('editTitle').textContent=c?'Editar cuenta':'Nueva cuenta';
+  $('accept').textContent=c?'Guardar cambios':'Agregar';
+  $('remove').style.display=c?'':'none';
+  $('name').value=c?c.nombre:'';
+  $('pName').textContent=c?c.nombre:'Vista previa';
+  $('pNum').textContent=c?c.n:0;
+  setColor(c?c.color:COLORS[db.cuentas.length%COLORS.length]);
+  show('edit');
+}
+$('goNew').onclick=()=>openEdit(null);
+$('cancel').onclick=()=>show('main');
+$('accept').onclick=()=>{
+  const nombre=$('name').value.trim()||'Cuenta '+(db.cuentas.length+1);
+  recordar();
+  const c=db.cuentas.find(x=>x.id===editId);
+  if(c){c.nombre=nombre;c.color=color}else db.cuentas.push({id:uid(),nombre,color,n:0});
+  guardarDB();render();show('main');
+};
+$('remove').onclick=()=>ask('¿Eliminar esta cuenta?',[['Cancelar'],['Eliminar',()=>{recordar();db.cuentas=db.cuentas.filter(c=>c.id!==editId);guardarDB();render();show('main')},true]]);
+
+/* ---------- guardar ---------- */
+const copia=()=>db.cuentas.map(({nombre,color,n})=>({nombre,color,n}));
+$('save').onclick=()=>{
+  if(!db.cuentas.length)return ask('Primero agrega una cuenta.');
+  ask('Ponle un nombre. "Resultado" guarda los números con fecha; "Grupo" guarda nombres y colores para repetir.',[
+    ['Cancelar'],
+    ['Grupo',n=>{db.grupos.unshift({id:uid(),nombre:n||'Grupo',cuentas:copia().map(c=>({...c,n:0}))});guardarDB();ask('Grupo guardado.')}],
+    ['Resultado',n=>{db.historial.unshift({id:uid(),nombre:n||'Conteo',fecha:Date.now(),cuentas:copia()});guardarDB();ask('Resultado guardado.')},true]
+  ],'');
+};
+
+function renderSaved(){
+  const box=$('saved');box.textContent='';
+  const borrar=(key,id)=>btn('Borrar','',()=>ask('¿Borrar este registro?',[['Cancelar'],['Borrar',()=>{db[key]=db[key].filter(x=>x.id!==id);guardarDB();renderSaved()},true]]));
+  const chips=(cuentas,conNumero)=>{const d=el('div','chips');cuentas.forEach(c=>{const s=el('span','chip',conNumero?c.nombre+': '+c.n:c.nombre);paint(s,c.color);d.append(s)});return d};
+
+  box.append(el('h2','','Grupos para repetir'));
+  if(!db.grupos.length)box.append(el('div','muted','Aún no guardas grupos.'));
+  db.grupos.forEach(g=>{
+    const card=el('div','box'),row=el('div','row');
+    row.append(btn('Usar en cero','primary big',()=>ask('Se reemplazarán las cuentas actuales. ¿Continuar?',[['Cancelar'],['Usar',()=>{recordar();db.cuentas=g.cuentas.map(c=>({...c,id:uid(),n:0}));guardarDB();render();show('main')},true]])),borrar('grupos',g.id));
+    card.append(el('strong','',g.nombre),chips(g.cuentas),row);box.append(card);
+  });
+
+  box.append(el('h2','','Resultados'));
+  if(!db.historial.length)box.append(el('div','muted','Aún no guardas resultados.'));
+  db.historial.forEach(h=>{
+    const card=el('div','box');
+    const fecha=new Date(h.fecha).toLocaleString('es-MX',{dateStyle:'medium',timeStyle:'short'});
+    const total=h.cuentas.reduce((a,c)=>a+c.n,0);
+    card.append(el('strong','',h.nombre),el('div','muted',fecha+' · Total '+total),chips(h.cuentas,true),borrar('historial',h.id));
+    box.append(card);
+  });
+}
+$('goSaved').onclick=()=>{renderSaved();show('saved')};
+$('back').onclick=()=>show('main');
+
+/* botón Atrás de Android */
+const App=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App;
+if(App)App.addListener('backButton',()=>{
+  if($('modal').classList.contains('on'))$('modal').classList.remove('on');
+  else if(!$('v-main').classList.contains('on'))show('main');
+  else App.exitApp();
+});
+
+render();
+</script>
+</body>
+</html>
